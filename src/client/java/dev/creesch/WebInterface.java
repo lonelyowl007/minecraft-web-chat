@@ -139,7 +139,10 @@ public class WebInterface {
                     return;
                 }
 
-                if (!isAuthorizedHttp(ctx)) {
+                // Only gate the HTML page and API. CSS/JS/images are loaded as
+                // relative URLs without ?token=, so requiring auth there breaks
+                // the UI. Chat itself stays protected via the websocket token.
+                if (requiresHttpAuth(uri) && !isAuthorizedHttp(ctx)) {
                     LOGGER.warn(
                         "Unauthorized HTTP request to {} from {}",
                         uri,
@@ -565,6 +568,13 @@ public class WebInterface {
                 player.connection.sendChat(message.substring(i, end));
             }
         });
+    }
+
+    private static boolean requiresHttpAuth(String uri) {
+        if (uri == null || uri.isBlank() || "/".equals(uri)) {
+            return true;
+        }
+        return uri.startsWith("/api/");
     }
 
     private boolean isAuthorizedHttp(Context ctx) {
