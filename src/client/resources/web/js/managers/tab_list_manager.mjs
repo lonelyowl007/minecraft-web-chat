@@ -1,12 +1,7 @@
 // @ts-check
 'use strict';
 
-import { formatComponentToString } from '../messages/message_parsing.mjs';
 import { querySelectorWithAssertion } from '../utils.mjs';
-
-/**
- * @typedef {import('../messages/message_types.mjs').PlayerInfo} PlayerInfo
- */
 
 const tabListElement = /** @type {HTMLDivElement} */ (
     querySelectorWithAssertion('#tab-list')
@@ -16,55 +11,125 @@ const chatInputElement = /** @type {HTMLTextAreaElement} */ (
     querySelectorWithAssertion('#message-input')
 );
 
+/**
+ * @typedef {{ text: string, label?: string }} SuggestionItem
+ */
+
 class TabListManager {
     /** @type {number} */
     #selectedIndex;
 
-    /** @type {PlayerInfo[]} */
-    #players;
+    /** @type {SuggestionItem[]} */
+    #items;
+
+    /** @type {number} */
+    #replaceStart;
+
+    /** @type {number} */
+    #replaceEnd;
+
+    /** @type {string} */
+    #activeRequestId;
 
     constructor() {
         this.#selectedIndex = 0;
-        this.#players = [];
+        this.#items = [];
+        this.#replaceStart = 0;
+        this.#replaceEnd = 0;
+        this.#activeRequestId = '';
     }
 
     /**
-     * Opens the tab list.
-     * @param {PlayerInfo[]} players
+     * @param {string} requestId
      */
-    openTabList(players) {
-        // Get word before the cursor in the input box
+    setActiveRequestId(requestId) {
+        this.#activeRequestId = requestId;
+    }
+
+    /**
+     * @returns {string}
+     */
+    getActiveRequestId() {
+        return this.#activeRequestId;
+    }
+
+    /**
+     * Show generic suggestions returned by the mod.
+     * @param {string[]} suggestions
+     * @param {number} start
+     * @param {number} end
+     * @param {string} [requestId]
+     */
+    showSuggestions(suggestions, start, end, requestId) {
+        if (requestId && requestId !== this.#activeRequestId) {
+            return;
+        }
+        if (!suggestions || suggestions.length === 0) {
+            this.hide();
+            return;
+        }
+
+        this.#replaceStart = Math.max(0, start);
+        this.#replaceEnd = Math.max(this.#replaceStart, end);
+        this.#populateList(
+            suggestions.map((text) => ({
+                text,
+                label: text,
+            })),
+        );
+        this.show();
+    }
+
+    /**
+     * Local player-name completion fallback for plain chat.
+     * @param {import('../messages/message_types.mjs').PlayerInfo[]} players
+     */
+    openPlayerTabList(players) {
         const cursorPos = chatInputElement.selectionStart;
         const textBefore = chatInputElement.value.substring(0, cursorPos);
-        const match = textBefore.match(/\b(\w+)$/);
+        const match = textBefore.match(/(.*?)([^\s/]*)$/);
         if (!match) {
             return;
         }
 
-        const wordBefore = match[1]?.toLocaleLowerCase();
-        if (!wordBefore) {
+        const prefix = (match[2] ?? '').toLocaleLowerCase();
+        if (!prefix) {
             return;
         }
 
-        // Find players that start with the word before the cursor
-        const matches = players.filter(
-            (player) =>
-                formatComponentToString(player.playerDisplayName)
-                    .toLocaleLowerCase()
-                    .startsWith(wordBefore) ||
-                player.playerName.toLocaleLowerCase().startsWith(wordBefore),
-        );
+        const matches = players
+            .filter(
+                (player) =>
+                    player.playerName
+                        .toLocaleLowerCase()
+                        .startsWith(prefix) ||
+                    (typeof player.playerDisplayName === 'object' &&
+                        JSON.stringify(player.playerDisplayName)
+                            .toLocaleLowerCase()
+                            .includes(prefix)),
+            )
+            .map((player) => {
+                const useName = textBefore.match(/^\/(tell|msg|w)\s+\S*$/i)
+                    ? player.playerName
+                    : player.playerName;
+                return {
+                    text: useName,
+                    label: player.playerName,
+                };
+            });
+
         if (matches.length === 0) {
             this.hide();
             return;
         }
 
+        this.#replaceStart = cursorPos - prefix.length;
+        this.#replaceEnd = cursorPos;
         this.#populateList(matches);
         this.show();
     }
 
     /**
-     * Handles the keydown event for the chat input when the tab list is visible.
      * @param {KeyboardEvent} e
      */
     handleInputKeydown(e) {
@@ -75,9 +140,8 @@ class TabListManager {
         switch (e.key) {
             case 'Tab':
                 e.preventDefault();
-
-                if (this.#players.length === 1) {
-                    this.#insertPlayerName();
+                if (this.#items.length === 1) {
+                    this.#insertSelected();
                 } else if (e.shiftKey) {
                     this.#selectPrev();
                 } else {
@@ -94,112 +158,76 @@ class TabListManager {
                 return;
             case 'Enter':
                 e.preventDefault();
-                this.#insertPlayerName();
+                this.#insertSelected();
+                return;
+            case 'Escape':
+                e.preventDefault();
+                this.hide();
                 return;
             case 'Shift':
             case 'Control':
             case 'Alt':
             case 'Meta':
-                // Ignore modifier keys.
                 return;
             default:
-                // Hide the tab list for any other input.
-                this.hide();
+                break;
         }
     }
 
-    /**
-     * Positions and shows the tab list based on the chat input position.
-     */
     show() {
         tabListElement.style.display = 'flex';
-
-        // Position relative to the bottom of the window, above the input area.
         const inputAreaElement = querySelectorWithAssertion('#input-area');
         const inputRect = inputAreaElement.getBoundingClientRect();
         tabListElement.style.bottom = `${window.innerHeight - inputRect.bottom + inputRect.height + 5}px`;
-
-        // Position horizontally in line with the text cursor.
-        const paddingLeft =
-            window.getComputedStyle(inputAreaElement).paddingLeft;
+        const style = window.getComputedStyle(chatInputElement);
+        const paddingLeft = style.paddingLeft || '0px';
         tabListElement.style.left = `calc(${this.#getPixelsToCursor()}px + ${paddingLeft})`;
     }
 
-    /**
-     * Hides the tab list.
-     */
     hide() {
         tabListElement.style.display = 'none';
-
+        this.#items = [];
+        this.#activeRequestId = '';
         const ul = tabListElement.querySelector('ul');
-        if (!ul) {
-            return;
+        if (ul) {
+            ul.replaceChildren();
         }
-
-        ul.replaceChildren();
-        this.#players = [];
-        this.#selectedIndex = 0;
     }
 
-    /**
-     * Returns true if the tab list is visible.
-     * @returns {boolean}
-     */
     visible() {
         return tabListElement.style.display !== 'none';
     }
 
     /**
-     * Populates the tab list with matching items.
-     * @param {PlayerInfo[]} matches
+     * @param {SuggestionItem[]} matches
      */
     #populateList(matches) {
-        this.#players = matches;
-
+        this.#items = matches.slice(0, 20);
         const ul = tabListElement.querySelector('ul');
         if (!ul) {
             return;
         }
 
         ul.replaceChildren(
-            ...matches
-                // Show names in alphabetical order.
-                .sort((a, b) =>
-                    formatComponentToString(a.playerDisplayName).localeCompare(
-                        formatComponentToString(b.playerDisplayName),
-                    ),
-                )
-                // Show only first 5 matches.
-                .slice(0, 5)
-                .map((match, index) => {
-                    const li = document.createElement('li');
-                    // Using mousedown because clicking causes blur event on chat input hiding the selection.
-                    li.addEventListener('mousedown', () => {
-                        this.#insertPlayerName();
-                    });
-                    li.addEventListener('mouseenter', () => {
-                        this.#updateSelection(index);
-                    });
-
-                    const displayName = formatComponentToString(
-                        match.playerDisplayName,
-                    );
-                    const displayNameUnchanged =
-                        displayName.toLocaleLowerCase() ===
-                        match.playerName.toLocaleLowerCase();
-                    li.textContent = displayNameUnchanged
-                        ? displayName
-                        : `${displayName} (${match.playerName})`;
-
-                    return li;
-                }),
+            ...this.#items.map((match, index) => {
+                const li = document.createElement('li');
+                li.addEventListener('mousedown', (event) => {
+                    event.preventDefault();
+                    this.#updateSelection(index);
+                    this.#insertSelected();
+                });
+                li.addEventListener('mouseenter', () => {
+                    this.#updateSelection(index);
+                });
+                li.textContent = match.label || match.text;
+                return li;
+            }),
         );
 
         this.#updateSelection(0);
     }
 
     /**
-     * Updates the visual selection within the tab list.
      * @param {number} newIndex
      */
     #updateSelection(newIndex) {
@@ -207,73 +235,51 @@ class TabListManager {
         if (!ul) {
             return;
         }
-
         const items = ul.querySelectorAll('li');
         items.forEach((item, index) => {
-            if (index === newIndex) {
-                item.classList.add('selected');
-            } else {
-                item.classList.remove('selected');
-            }
+            item.classList.toggle('selected', index === newIndex);
         });
-
         this.#selectedIndex = newIndex;
     }
 
-    /**
-     * Selects the next player in the list.
-     */
     #selectNext() {
-        const newIndex = (this.#selectedIndex + 1) % this.#players.length;
-        this.#updateSelection(newIndex);
+        if (this.#items.length === 0) {
+            return;
+        }
+        this.#updateSelection((this.#selectedIndex + 1) % this.#items.length);
     }
 
-    /**
-     * Selects the previous player in the list.
-     */
     #selectPrev() {
-        const newIndex =
-            (this.#selectedIndex - 1 + this.#players.length) %
-            this.#players.length;
-        this.#updateSelection(newIndex);
+        if (this.#items.length === 0) {
+            return;
+        }
+        this.#updateSelection(
+            (this.#selectedIndex - 1 + this.#items.length) % this.#items.length,
+        );
     }
 
-    /**
-     * Inserts the selected player name into the chat input.
-     */
-    #insertPlayerName() {
-        const selectedPlayer = this.#players[this.#selectedIndex];
-        if (!selectedPlayer) {
+    #insertSelected() {
+        const selected = this.#items[this.#selectedIndex];
+        if (!selected) {
             return;
         }
 
-        const cursorPos = chatInputElement.selectionStart;
         const value = chatInputElement.value;
-        const beforeCursor = value.substring(0, cursorPos);
-        const afterCursor = value.substring(cursorPos);
-
-        // Use playerName instead of playerDisplayName for direct-message commands
-        const playerNameToInsert = beforeCursor.match(/^\/(tell|msg|w)[ ]+\w+$/)
-            ? selectedPlayer.playerName
-            : formatComponentToString(selectedPlayer.playerDisplayName);
-
-        // There is a partial player name before the cursor. Get everything
-        // before it and add the full player name after.
-        const prefix = beforeCursor.match(/(.*?)\b\w+$/);
-        const newBeforeCursor = (prefix?.[1] ?? '') + playerNameToInsert;
-        chatInputElement.value = newBeforeCursor + afterCursor;
-
-        // Update the cursor position.
-        chatInputElement.selectionStart = newBeforeCursor.length;
-        chatInputElement.selectionEnd = newBeforeCursor.length;
-
+        const before = value.substring(0, this.#replaceStart);
+        const after = value.substring(this.#replaceEnd);
+        const insertion = selected.text;
+        const needsSpace =
+            after.length === 0 ||
+            (!after.startsWith(' ') && !insertion.endsWith(' '));
+        const newBefore =
+            before + insertion + (needsSpace && after.length === 0 ? ' ' : '');
+        chatInputElement.value = newBefore + after;
+        chatInputElement.selectionStart = newBefore.length;
+        chatInputElement.selectionEnd = newBefore.length;
         this.hide();
+        chatInputElement.focus();
     }
 
-    /**
-     * Measures the rendered width of the text before the cursor in pixels.
-     * @returns {number}
-     */
     #getPixelsToCursor() {
         const canvas = document.createElement('canvas');
         const context = canvas.getContext('2d');
@@ -297,7 +303,6 @@ class TabListManager {
             chatInputElement.selectionStart,
         );
         const currentLine = beforeCursor.split(/\r?\n/).pop() ?? '';
-
         return context.measureText(currentLine).width;
     }
 }

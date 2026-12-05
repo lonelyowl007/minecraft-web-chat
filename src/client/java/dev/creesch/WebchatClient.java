@@ -1,5 +1,6 @@
 package dev.creesch;
 
+import dev.creesch.command.WebChatCommands;
 import dev.creesch.config.ModConfig;
 import dev.creesch.model.WebsocketJsonMessage;
 import dev.creesch.model.WebsocketMessageBuilder;
@@ -46,6 +47,7 @@ public class WebchatClient implements ClientModInitializer {
         ModConfig.init();
         messageRepository = new ChatMessageRepository();
         webInterface = new WebInterface(messageRepository);
+        WebChatCommands.register();
 
         LOGGER.info("web chat loaded");
 
@@ -209,19 +211,24 @@ public class WebchatClient implements ClientModInitializer {
         return MOD_VERSION;
     }
 
+    public static WebchatClient getInstance() {
+        return INSTANCE;
+    }
+
+    public WebInterface getWebInterface() {
+        return webInterface;
+    }
+
     private void showWebAddress(Minecraft client) {
         if (client == null || client.player == null) {
             return;
         }
-        String webchatPort = String.valueOf(
-            ModConfig.HANDLER.instance().httpPortNumber
-        );
 
-        // Always show the localhost URL. Other devices on the network reach the
-        // chat through the LAN address exposed by the /api/network-info endpoint
-        // (used by the in-page QR code), which is only available when the chat
-        // is opened to the LAN in the mod settings.
-        String webchatUrl = "http://localhost:" + webchatPort;
+        // Always show the authenticated localhost URL. Other devices on the
+        // network reach the chat through the LAN address exposed by the
+        // /api/network-info endpoint (used by the in-page QR code), which is
+        // only available when the chat is opened to the LAN in the mod settings.
+        String webchatUrl = ModConfig.HANDLER.instance().authenticatedLocalUrl();
         Component message = Component.literal("Web chat: ").append(
             Component.literal(webchatUrl)
                 .withStyle(ChatFormatting.BLUE, ChatFormatting.UNDERLINE)
@@ -233,5 +240,10 @@ public class WebchatClient implements ClientModInitializer {
         );
 
         client.player.sendSystemMessage(message);
+        client.player.sendSystemMessage(
+            Component.literal("Tip: /webchat open").withStyle(
+                ChatFormatting.DARK_GRAY
+            )
+        );
     }
 }

@@ -4,12 +4,17 @@ import com.google.gson.Gson;
 import dev.creesch.config.ModConfig;
 import dev.creesch.model.IncomingWebsocketJsonMessage;
 import dev.creesch.model.IncomingWebsocketJsonMessage.HistoryPayload;
+import dev.creesch.model.IncomingWebsocketJsonMessage.TabCompletePayload;
 import dev.creesch.model.WebsocketJsonMessage;
 import dev.creesch.model.WebsocketMessageBuilder;
 import dev.creesch.storage.ChatMessageRepository;
+import dev.creesch.util.AuthTokens;
 import dev.creesch.util.LocalNetworkAddressResolver;
 import dev.creesch.util.NamedLogger;
+import dev.creesch.util.RateLimiter;
+import dev.creesch.util.TabCompleteService;
 import io.javalin.Javalin;
+import io.javalin.http.Context;
 import io.javalin.http.staticfiles.Location;
 import io.javalin.websocket.WsCloseStatus;
 import io.javalin.websocket.WsContext;
@@ -49,14 +54,13 @@ public class WebInterface {
         "[\\n\\r§\u00A7\\u0000-\\u001F\\u200B-\\u200F\\u2028-\\u202F]"
     );
     private static final Pattern MULTIPLE_SPACES = Pattern.compile("\\s{2,}");
-    private static final Pattern SUPPORTED_COMMANDS = Pattern.compile(
-        "^/(msg|tell|w|me)(\\s.*|$)",
-        Pattern.CASE_INSENSITIVE
-    );
 
     private String staticFilesPath = "";
     private final AtomicBoolean shutdownInitiated = new AtomicBoolean(false);
     private final AtomicBoolean isServerRunning = new AtomicBoolean(false);
+    private final RateLimiter chatRateLimiter = new RateLimiter(
+        Math.max(1, WebInterface.config.sendRateLimitPerSecond)
+    );
 
     public WebInterface(ChatMessageRepository messageRepository) {
         if (messageRepository == null) {
@@ -122,6 +126,7 @@ public class WebInterface {
                         "Unauthorized attempt to access subdirectory: " + uri
                     );
                     ctx.status(401).result("Unauthorized access");
+                    ctx.skipRemainingHandlers();
                     return;
                 }
 
@@ -130,6 +135,22 @@ public class WebInterface {
                 if (uri.contains("..")) {
                     LOGGER.warn("Invalid path detected: " + uri);
                     ctx.status(400).result("Invalid path");
+                    ctx.skipRemainingHandlers();
+                    return;
+                }
+
+                if (!isAuthorizedHttp(ctx)) {
+                    LOGGER.warn(
+                        "Unauthorized HTTP request to {} from {}",
+                        uri,
+                        ctx.ip()
+                    );
+                    ctx
+                        .status(401)
+                        .result(
+                            "Unauthorized. Open the link from /webchat in-game."
+                        );
+                    ctx.skipRemainingHandlers();
                     return;
                 }
 
@@ -167,6 +188,13 @@ public class WebInterface {
 
         switch (receivedMessage.getType()) {
             case CHAT -> {
+                if (!chatRateLimiter.tryAcquire()) {
+                    LOGGER.warn(
+                        "Rate limit exceeded for {}",
+                        ctx.session.getRemoteSocketAddress()
+                    );
+                    return;
+                }
                 String message = gson.fromJson(
                     receivedMessage.getPayload(),
                     String.class
@@ -185,6 +213,54 @@ public class WebInterface {
 
                 // Send the sanitized message to Minecraft chat
                 sendMinecraftMessage(message);
+            }
+            case TAB_COMPLETE -> {
+                TabCompletePayload payload = gson.fromJson(
+                    receivedMessage.getPayload(),
+                    TabCompletePayload.class
+                );
+                if (payload == null || payload.getText() == null) {
+                    return;
+                }
+                String requestId = payload.getRequestId() == null
+                    ? ""
+                    : payload.getRequestId();
+                int cursor = payload.getCursor();
+                String text = payload.getText();
+                Minecraft client = Minecraft.getInstance();
+                if (client == null) {
+                    return;
+                }
+                client.execute(() ->
+                    TabCompleteService.complete(text, cursor).whenComplete(
+                        (result, error) -> {
+                            if (error != null || result == null) {
+                                LOGGER.warn(
+                                    "Tab complete failed: {}",
+                                    error == null
+                                        ? "null result"
+                                        : error.toString()
+                                );
+                                return;
+                            }
+                            WebsocketJsonMessage response =
+                                WebsocketMessageBuilder.createTabCompleteResultMessage(
+                                    requestId,
+                                    result.suggestions(),
+                                    result.start(),
+                                    result.end()
+                                );
+                            try {
+                                ctx.send(gson.toJson(response));
+                            } catch (Exception e) {
+                                LOGGER.warn(
+                                    "Failed to send tab complete result",
+                                    e
+                                );
+                            }
+                        }
+                    )
+                );
             }
             case HISTORY -> {
                 HistoryPayload historyPayload = gson.fromJson(
@@ -243,10 +319,12 @@ public class WebInterface {
             if (lanEnabled) {
                 String host =
                     LocalNetworkAddressResolver.resolveLocalNetworkHost();
-                info.put(
-                    "url",
-                    "http://" + host + ":" + WebInterface.config.httpPortNumber
-                );
+                String baseUrl =
+                    "http://" +
+                    host +
+                    ":" +
+                    WebInterface.config.httpPortNumber;
+                info.put("url", WebInterface.config.appendToken(baseUrl));
             } else {
                 info.put("url", null);
             }
@@ -267,6 +345,18 @@ public class WebInterface {
                     ctx.closeSession(
                         WsCloseStatus.POLICY_VIOLATION,
                         "Origin not allowed"
+                    );
+                    return;
+                }
+
+                if (!isAuthorizedWebsocket(ctx)) {
+                    LOGGER.warn(
+                        "Rejected unauthorized WebSocket connection from {}",
+                        ctx.session.getRemoteSocketAddress()
+                    );
+                    ctx.closeSession(
+                        WsCloseStatus.POLICY_VIOLATION,
+                        "Unauthorized"
                     );
                     return;
                 }
@@ -456,15 +546,10 @@ public class WebInterface {
             }
 
             int maxLength = 256;
-            if (SUPPORTED_COMMANDS.matcher(message).matches()) {
-                String slash = "/";
-                int end = Math.min(
-                    message.length(),
-                    maxLength + slash.length()
-                );
-                // Remove the leading slash and truncate to maxLength.
+            if (message.startsWith("/")) {
+                int end = Math.min(message.length(), maxLength + 1);
                 player.connection.sendCommand(
-                    message.substring(slash.length(), end)
+                    message.substring(1, end)
                 );
                 return;
             }
@@ -480,6 +565,47 @@ public class WebInterface {
                 player.connection.sendChat(message.substring(i, end));
             }
         });
+    }
+
+    private boolean isAuthorizedHttp(Context ctx) {
+        String token = extractHttpToken(ctx);
+        return AuthTokens.constantTimeEquals(
+            WebInterface.config.authToken,
+            token
+        );
+    }
+
+    private boolean isAuthorizedWebsocket(WsContext ctx) {
+        String token = ctx.queryParam("token");
+        if (token == null || token.isBlank()) {
+            String auth = ctx.header("Authorization");
+            if (auth != null && auth.regionMatches(true, 0, "Bearer ", 0, 7)) {
+                token = auth.substring(7).trim();
+            } else {
+                token = ctx.header("X-Web-Chat-Token");
+            }
+        }
+        return AuthTokens.constantTimeEquals(
+            WebInterface.config.authToken,
+            token == null ? null : token.trim()
+        );
+    }
+
+    private static String extractHttpToken(Context ctx) {
+        String auth = ctx.header("Authorization");
+        if (auth != null && auth.regionMatches(true, 0, "Bearer ", 0, 7)) {
+            return auth.substring(7).trim();
+        }
+        String headerToken = ctx.header("X-Web-Chat-Token");
+        if (headerToken != null && !headerToken.isBlank()) {
+            return headerToken.trim();
+        }
+        String queryToken = ctx.queryParam("token");
+        return queryToken == null ? null : queryToken.trim();
+    }
+
+    public String getAuthenticatedLocalUrl() {
+        return WebInterface.config.authenticatedLocalUrl();
     }
 
     public void broadcastMessage(WebsocketJsonMessage message) {

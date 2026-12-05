@@ -4,6 +4,7 @@
 import { querySelectorWithAssertion } from '../utils.mjs';
 import { modalManager } from './modal_manager.mjs';
 import QRCode from '../vendor/qrcode-svg.mjs';
+import { authHeaders, resolveAuthToken } from '../auth.mjs';
 
 const qrButtonElement = /** @type {HTMLButtonElement} */ (
     querySelectorWithAssertion('#qr-button')
@@ -41,7 +42,10 @@ function isLoopbackUrl(url) {
 async function fetchLanUrl() {
     let networkInfo = null;
     try {
-        const response = await fetch('/api/network-info');
+        const token = resolveAuthToken();
+        const response = await fetch('/api/network-info', {
+            headers: authHeaders(token),
+        });
         if (response.ok) {
             networkInfo = await response.json();
         }

@@ -20,6 +20,9 @@ public class IncomingWebsocketJsonMessage {
 
         @SerializedName("history")
         HISTORY,
+
+        @SerializedName("tabComplete")
+        TAB_COMPLETE,
     }
 
     // Nested class for history payload.
@@ -31,5 +34,13 @@ public class IncomingWebsocketJsonMessage {
         private int limit;
 
         private Long before; // Optional field, can be null
+    }
+
+    @Data
+    public static class TabCompletePayload {
+
+        private String requestId;
+        private String text;
+        private int cursor;
     }
 }

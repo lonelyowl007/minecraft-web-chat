@@ -11,6 +11,10 @@ import { faviconManager } from './managers/favicon_manager.mjs';
 import { tabListManager } from './managers/tab_list_manager.mjs';
 import { messageList } from './managers/message_list.mjs';
 import { setupQrButton } from './managers/qr_button.mjs';
+import {
+    resolveAuthToken,
+    websocketUrl,
+} from './auth.mjs';
 
 /**
  * Import all types we might need
@@ -35,6 +39,15 @@ const maxReconnectAttempts = 300; // TODO: add a reconnect button after automati
 let ws = null;
 /** @type {number} */
 let reconnectAttempts = 0;
+
+/** @type {string} */
+const authToken = resolveAuthToken();
+
+/** @type {number} */
+let tabCompleteRequestCounter = 0;
+
+/** @type {number | null} */
+let tabCompleteDebounce = null;
 
 /**
  * ======================
@@ -105,7 +118,9 @@ chatInputElement.addEventListener('keydown', function (e) {
 
     if (tabListManager.visible()) {
         tabListManager.handleInputKeydown(e);
-        return;
+        if (e.key === 'Tab' || e.key === 'Enter' || e.key === 'Escape') {
+            return;
+        }
     }
 
     switch (e.key) {
@@ -114,7 +129,7 @@ chatInputElement.addEventListener('keydown', function (e) {
             return;
         case 'Tab':
             e.preventDefault();
-            tabListManager.openTabList(playerList.getAllPlayers());
+            requestTabComplete(true);
             return;
         case 'Enter':
             e.preventDefault();
@@ -124,13 +139,23 @@ chatInputElement.addEventListener('keydown', function (e) {
 });
 
 chatInputElement.addEventListener('input', function () {
-    tabListManager.hide();
     setChatInputError(false);
+    const value = chatInputElement.value;
+    if (value.startsWith('/')) {
+        if (tabCompleteDebounce !== null) {
+            window.clearTimeout(tabCompleteDebounce);
+        }
+        tabCompleteDebounce = window.setTimeout(() => {
+            requestTabComplete(false);
+        }, 75);
+    } else if (tabListManager.visible()) {
+        tabListManager.hide();
+    }
 });
 
 // Hide tablist when textarea loses focus
 chatInputElement.addEventListener('blur', function () {
-    tabListManager.hide();
+    window.setTimeout(() => tabListManager.hide(), 150);
 });
 
 /**
@@ -215,7 +240,14 @@ function updateConnectionStatus(connectionStatus, server) {
 }
 
 function connect() {
-    ws = new WebSocket(`ws://${location.host}/chat`);
+    if (!authToken) {
+        statusElement.dataset['status'] = 'error';
+        statusElement.textContent =
+            'Missing token. Use /webchat open in-game.';
+        return;
+    }
+
+    ws = new WebSocket(websocketUrl(authToken));
 
     ws.onopen = function () {
         console.log('Connected to websocket server');
@@ -277,6 +309,15 @@ function connect() {
                     break;
                 case 'serverPlayerList':
                     playerList.updatePlayerList(message.payload);
+                    break;
+                case 'tabCompleteResult':
+                    tabListManager.showSuggestions(
+                        message.payload.suggestions || [],
+                        message.payload.start,
+                        message.payload.end,
+                        message.payload.requestId,
+                    );
+                    break;
             }
         } catch (e) {
             console.error('Error processing message:', e);
@@ -293,9 +334,17 @@ function connect() {
  */
 
 /**
+ * Tab complete request parameters
+ * @typedef {Object} TabCompleteRequest
+ * @property {string} requestId
+ * @property {string} text
+ * @property {number} cursor
+ */
+
+/**
  * Send a message back to minecraft.
- * @param {'chat' | 'history' } type
- * @param {string | HistoryRequest} payload
+ * @param {'chat' | 'history' | 'tabComplete'} type
+ * @param {string | HistoryRequest | TabCompleteRequest} payload
  */
 function sendWebsocketMessage(type, payload) {
     if (ws?.readyState !== WebSocket.OPEN) {
@@ -313,10 +362,34 @@ function sendWebsocketMessage(type, payload) {
 }
 
 /**
+ * @param {boolean} fromTabKey
+ */
+function requestTabComplete(fromTabKey) {
+    const text = chatInputElement.value;
+    const cursor = chatInputElement.selectionStart;
+
+    if (!text.startsWith('/')) {
+        if (fromTabKey) {
+            tabListManager.openPlayerTabList(playerList.getAllPlayers());
+        }
+        return;
+    }
+
+    const requestId = `tc-${++tabCompleteRequestCounter}`;
+    tabListManager.setActiveRequestId(requestId);
+    sendWebsocketMessage('tabComplete', {
+        requestId,
+        text,
+        cursor,
+    });
+}
+
+/**
  * Set the chat input error state
  * @param {boolean} isError
+ * @param {string} [message]
  */
-function setChatInputError(isError) {
+function setChatInputError(isError, message = '') {
     const span = inputAlertElement.querySelector('span');
     if (!span) {
         return;
@@ -327,8 +400,7 @@ function setChatInputError(isError) {
         chatInputElement.ariaInvalid = 'true';
         inputAlertElement.style.display = 'flex';
         inputAlertElement.ariaHidden = 'false';
-        span.textContent =
-            'Only /tell, /msg, /w and /me commands are supported.';
+        span.textContent = message || 'Could not send message.';
     } else {
         chatInputElement.classList.remove('error');
         chatInputElement.ariaInvalid = 'false';
@@ -349,17 +421,11 @@ function sendChatMessage() {
         message = `/w ${player.playerName} ${message}`;
     }
 
-    if (message.startsWith('/')) {
-        if (!/^\/(tell|msg|w|me)(\s.*|$)/.test(message)) {
-            setChatInputError(true);
-            return;
-        }
-    }
-
     console.log(`Sending chat message: ${message}`);
 
     sendWebsocketMessage('chat', message);
     chatInputElement.value = '';
+    tabListManager.hide();
 
     // Keep focus on input to prevent keyboard from disappearing on mobile
     chatInputElement.focus();

@@ -121,7 +121,8 @@ public class ModConfigScreen {
                                         Component.literal(
                                             "Open the web chat to your local network so other devices " +
                                                 "(like your phone) can connect.\n" +
-                                                "When disabled the chat is only reachable from this computer through localhost."
+                                                "When disabled the chat is only reachable from this computer through localhost.\n" +
+                                                "The auth token is always required."
                                         )
                                     )
                                 )
@@ -134,6 +135,58 @@ public class ModConfigScreen {
                                             val
                                 )
                                 .controller(BooleanControllerBuilder::create)
+                                .build()
+                        )
+                        .option(
+                            Option.<Integer>createBuilder()
+                                .name(Component.literal("Send Rate Limit"))
+                                .description(
+                                    OptionDescription.of(
+                                        Component.literal(
+                                            "Maximum number of chat messages the web UI may send per second."
+                                        )
+                                    )
+                                )
+                                .binding(
+                                    ModConfig.HANDLER.defaults()
+                                        .sendRateLimitPerSecond,
+                                    () ->
+                                        ModConfig.HANDLER.instance()
+                                            .sendRateLimitPerSecond,
+                                    (val) ->
+                                        ModConfig.HANDLER.instance()
+                                            .sendRateLimitPerSecond = val
+                                )
+                                .controller((opt) ->
+                                    IntegerFieldControllerBuilder.create(opt)
+                                        .range(1, 20)
+                                        .formatValue((value) ->
+                                            Component.literal(
+                                                String.valueOf(value)
+                                            )
+                                        )
+                                )
+                                .build()
+                        )
+                        .option(
+                            Option.<String>createBuilder()
+                                .name(Component.literal("Auth Token"))
+                                .description(
+                                    OptionDescription.of(
+                                        Component.literal(
+                                            "Secret required to open the web UI. Use /webchat open or /webchat retoken in-game."
+                                        )
+                                    )
+                                )
+                                .binding(
+                                    ModConfig.HANDLER.defaults().authToken,
+                                    () ->
+                                        ModConfig.HANDLER.instance().authToken,
+                                    (val) ->
+                                        ModConfig.HANDLER.instance().authToken =
+                                            val
+                                )
+                                .controller(StringControllerBuilder::create)
                                 .build()
                         )
                         .build()

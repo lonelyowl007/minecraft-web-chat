@@ -39,6 +39,20 @@ public class WebsocketJsonMessage {
 
         @SerializedName("serverPlayerList")
         SERVER_PLAYER_LIST,
+
+        @SerializedName("tabCompleteResult")
+        TAB_COMPLETE_RESULT,
+    }
+
+    @Data
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class TabCompleteResultPayload {
+
+        private String requestId;
+        private List<String> suggestions;
+        private int start;
+        private int end;
     }
 
     /**
@@ -142,6 +156,23 @@ public class WebsocketJsonMessage {
             server,
             MessageType.SERVER_PLAYER_LIST,
             playerList,
+            minecraftVersion,
+            modVersion
+        );
+    }
+
+    public static WebsocketJsonMessage createTabCompleteResultMessage(
+        long timestamp,
+        ChatServerInfo server,
+        TabCompleteResultPayload payload,
+        String minecraftVersion,
+        String modVersion
+    ) {
+        return new WebsocketJsonMessage(
+            timestamp,
+            server,
+            MessageType.TAB_COMPLETE_RESULT,
+            payload,
             minecraftVersion,
             modVersion
         );

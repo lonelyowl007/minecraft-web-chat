@@ -75,7 +75,20 @@
  */
 
 /**
- * @typedef {BaseModServerMessage & (ChatMessage | ServerConnectionState | HistoryMetaData | ServerPlayerList)} ModServerMessage
+ * Tab completion result from Minecraft
+ * @typedef {BaseModServerMessage & {
+ *   type: 'tabCompleteResult',
+ *   payload: {
+ *     requestId: string,
+ *     suggestions: string[],
+ *     start: number,
+ *     end: number,
+ *   }
+ * }} TabCompleteResult
+ */
+
+/**
+ * @typedef {BaseModServerMessage & (ChatMessage | ServerConnectionState | HistoryMetaData | ServerPlayerList | TabCompleteResult)} ModServerMessage
  */
 
 /**
@@ -96,7 +109,8 @@ export function isModServerMessage(message) {
         message.type === 'chatMessage' ||
         message.type === 'serverConnectionState' ||
         message.type === 'historyMetaData' ||
-        message.type === 'serverPlayerList'
+        message.type === 'serverPlayerList' ||
+        message.type === 'tabCompleteResult'
     );
 }
 

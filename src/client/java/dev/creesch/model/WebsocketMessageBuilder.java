@@ -415,4 +415,30 @@ public class WebsocketMessageBuilder {
             WebchatClient.getModVersion()
         );
     }
+
+    public static WebsocketJsonMessage createTabCompleteResultMessage(
+        String requestId,
+        List<String> suggestions,
+        int start,
+        int end
+    ) {
+        long timestamp = Instant.now(Clock.systemUTC()).toEpochMilli();
+        WebsocketJsonMessage.ChatServerInfo serverInfo =
+            MinecraftServerIdentifier.getCurrentServerInfo();
+        String minecraftVersion = SharedConstants.getCurrentVersion().id();
+        WebsocketJsonMessage.TabCompleteResultPayload payload =
+            new WebsocketJsonMessage.TabCompleteResultPayload(
+                requestId,
+                suggestions,
+                start,
+                end
+            );
+        return WebsocketJsonMessage.createTabCompleteResultMessage(
+            timestamp,
+            serverInfo,
+            payload,
+            minecraftVersion,
+            WebchatClient.getModVersion()
+        );
+    }
 }
