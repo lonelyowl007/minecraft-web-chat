@@ -1,14 +1,28 @@
-# Minecraft Web Chat mod
+# Minecraft Web Chat mod (fork)
 
 ![Mod Icon](src/main/resources/assets/web-chat/icon.png)
 
-Fork of [Tildes-MC/minecraft-web-chat](https://github.com/Tildes-MC/minecraft-web-chat) maintained at [lonelyowl007/minecraft-web-chat](https://github.com/lonelyowl007/minecraft-web-chat).
+## Notice to upstream / original authors
 
-Upstream downloads: [[Modrinth]](https://modrinth.com/mod/web-chat) [[GitHub releases]](https://github.com/Tildes-MC/minecraft-web-chat/releases)
+This repository is a **personal fork** of [Tildes-MC/minecraft-web-chat](https://github.com/Tildes-MC/minecraft-web-chat) (originally by [creesch](https://github.com/creesch) / Tildes-MC).
+
+I am **not** claiming ownership of the original project, and this is **not** an attempt to steal credit, users, or the mod’s identity. The goal of this fork is only to experiment with and share a few improvements I wanted for my own use (stronger localhost security defaults, auth token, `/webchat` helpers, broader command support, and Minecraft-like tab completion).
+
+- All credit for the original Web Chat mod belongs to the upstream authors.
+- This fork stays under the same **Apache License 2.0**.
+- Prefer the official project when you want the mainline experience: [Modrinth](https://modrinth.com/mod/web-chat) · [upstream GitHub](https://github.com/Tildes-MC/minecraft-web-chat).
+- If the upstream authors would rather I change branding, take this down, or contribute differently, please open an issue or contact me — happy to cooperate.
+
+Fork maintained by [lonelyowl007](https://github.com/lonelyowl007/minecraft-web-chat).
 
 Web chat is a **client only** mod that gives you access to the Minecraft chat of your running game window. This allows you to chat with other players while having Minecraft in the background.
 
 Licensed under **Apache License 2.0** (same as upstream).
+
+## Downloads (this fork)
+
+- GitHub Releases: https://github.com/lonelyowl007/minecraft-web-chat/releases
+- Latest jar for Minecraft 26.3 / Fabric: attach from the newest release (`web-chat-*.jar`)
 
 # Features
 
